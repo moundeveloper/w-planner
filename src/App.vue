@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import Neutralino from '@neutralinojs/lib'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import {
   Activity,
   ArrowRight,
@@ -202,7 +203,14 @@ const starterWorkouts: Workout[] = [
   },
 ]
 
-const storageKey = 'nebula-workout-tracker'
+const SETTINGS_FOLDER = 'NebulaWorkouts'
+const SETTINGS_FILE = 'settings.json'
+const fallbackState: AppState = {
+  muscleGroups: defaultMuscleGroups,
+  exercises: starterExercises,
+  workouts: starterWorkouts,
+  sessions: [],
+}
 
 function makeId(prefix: string) {
   return `${prefix}-${crypto.randomUUID()}`
@@ -212,35 +220,88 @@ function cloneState(value: AppState): AppState {
   return JSON.parse(JSON.stringify(value)) as AppState
 }
 
-function loadState(): AppState {
-  const fallback: AppState = {
-    muscleGroups: defaultMuscleGroups,
-    exercises: starterExercises,
-    workouts: starterWorkouts,
-    sessions: [],
-  }
+const isNeutralino = () => typeof (globalThis as { NL_MODE?: string }).NL_MODE === 'string'
 
-  const saved = localStorage.getItem(storageKey)
-  if (!saved) return cloneState(fallback)
+function normalizeState(parsed: Partial<AppState> | null | undefined): AppState {
+  if (!parsed) return cloneState(fallbackState)
 
-  try {
-    const parsed = JSON.parse(saved) as Partial<AppState>
-    const workouts = parsed.workouts?.length ? parsed.workouts : fallback.workouts
-    return {
-      muscleGroups: parsed.muscleGroups?.length ? parsed.muscleGroups : fallback.muscleGroups,
-      exercises: parsed.exercises?.length ? parsed.exercises : fallback.exercises,
-      workouts: workouts.map((workout) => ({
-        ...workout,
-        name: workout.name === 'Pastel Full Body' ? 'Full Body Strength' : workout.name,
-      })),
-      sessions: parsed.sessions ?? [],
-    }
-  } catch {
-    return cloneState(fallback)
+  const workouts = parsed.workouts?.length ? parsed.workouts : fallbackState.workouts
+  return {
+    muscleGroups: parsed.muscleGroups?.length ? parsed.muscleGroups : fallbackState.muscleGroups,
+    exercises: parsed.exercises?.length ? parsed.exercises : fallbackState.exercises,
+    workouts: workouts.map((workout) => ({
+      ...workout,
+      name: workout.name === 'Pastel Full Body' ? 'Full Body Strength' : workout.name,
+    })),
+    sessions: parsed.sessions ?? [],
   }
 }
 
-const state = reactive<AppState>(loadState())
+async function ensureNativeSettingsFile() {
+  const configPath = await Neutralino.os.getPath('config')
+  const settingsDir = await Neutralino.filesystem.getJoinedPath(configPath, SETTINGS_FOLDER)
+
+  try {
+    const stats = await Neutralino.filesystem.getStats(settingsDir)
+    if (!stats.isDirectory) throw new Error('Nebula settings path exists and is not a folder.')
+  } catch {
+    await Neutralino.filesystem.createDirectory(settingsDir)
+  }
+
+  return Neutralino.filesystem.getJoinedPath(settingsDir, SETTINGS_FILE)
+}
+
+async function loadStateFromSettings(): Promise<AppState> {
+  try {
+    if (isNeutralino()) {
+      const settingsPath = await ensureNativeSettingsFile()
+      const raw = await Neutralino.filesystem.readFile(settingsPath)
+      return normalizeState(JSON.parse(raw) as Partial<AppState>)
+    }
+
+    const response = await fetch('/api/settings')
+    if (!response.ok) throw new Error('Unable to read settings file.')
+    return normalizeState((await response.json()) as Partial<AppState> | null)
+  } catch {
+    return cloneState(fallbackState)
+  }
+}
+
+async function saveStateToSettings(value: AppState) {
+  const payload = JSON.parse(JSON.stringify(value)) as AppState
+
+  if (isNeutralino()) {
+    const settingsPath = await ensureNativeSettingsFile()
+    await Neutralino.filesystem.writeFile(settingsPath, `${JSON.stringify(payload, null, 2)}\n`)
+    return
+  }
+
+  await fetch('/api/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+const state = reactive<AppState>(cloneState(fallbackState))
+const settingsLoaded = ref(false)
+const settingsError = ref('')
+const isSavingSettings = ref(false)
+
+async function persistStateNow() {
+  if (!settingsLoaded.value) return
+
+  try {
+    isSavingSettings.value = true
+    settingsError.value = ''
+    await saveStateToSettings(state)
+  } catch (error) {
+    settingsError.value = error instanceof Error ? error.message : 'Unable to save settings.'
+    console.error('Unable to save Nebula settings.', error)
+  } finally {
+    isSavingSettings.value = false
+  }
+}
 const activeTab = ref<'plan' | 'library' | 'progress'>('plan')
 const planTab = ref<'today' | 'workouts'>('today')
 const selectedWorkoutId = ref(state.workouts[0]?.id ?? '')
@@ -493,8 +554,10 @@ const progressChart = computed(() => {
 
 watch(
   state,
-  (value) => {
-    localStorage.setItem(storageKey, JSON.stringify(value))
+  async () => {
+    if (!settingsLoaded.value) return
+
+    await persistStateNow()
   },
   { deep: true },
 )
@@ -583,7 +646,7 @@ function addCustomMuscle() {
   exerciseForm.customMuscle = ''
 }
 
-function createExercise() {
+async function createExercise() {
   addCustomMuscle()
 
   if (!exerciseForm.name.trim() || exerciseForm.muscleGroups.length === 0) return
@@ -607,6 +670,7 @@ function createExercise() {
   exerciseForm.defaultTarget = 10
   exerciseForm.defaultWeight = 0
   showCreateExerciseModal.value = false
+  await persistStateNow()
 }
 
 function addDraftWorkoutItem() {
@@ -628,23 +692,25 @@ function makeWorkoutItem(exercise: Exercise, section: WorkoutSection): WorkoutIt
   }
 }
 
-function addExerciseToSelectedWorkout() {
+async function addExerciseToSelectedWorkout() {
   const workout = selectedWorkout.value
   const exercise = findExercise(workoutForm.selectedExerciseId)
   if (!workout || !exercise) return
 
   workout.items.push(makeWorkoutItem(exercise, workoutForm.selectedSection))
+  await persistStateNow()
 }
 
 function removeDraftItem(id: string) {
   workoutForm.draftItems = workoutForm.draftItems.filter((item) => item.id !== id)
 }
 
-function removeWorkoutItem(workout: Workout, itemId: string) {
+async function removeWorkoutItem(workout: Workout, itemId: string) {
   workout.items = workout.items.filter((item) => item.id !== itemId)
+  await persistStateNow()
 }
 
-function deleteWorkout(workoutId: string) {
+async function deleteWorkout(workoutId: string) {
   state.workouts = state.workouts.filter((workout) => workout.id !== workoutId)
 
   if (runner.workoutId === workoutId) cancelWorkout()
@@ -652,9 +718,10 @@ function deleteWorkout(workoutId: string) {
   const fallback = state.workouts[0]?.id ?? ''
   if (selectedWorkoutId.value === workoutId) selectedWorkoutId.value = fallback
   if (quickWorkoutId.value === workoutId) quickWorkoutId.value = fallback
+  await persistStateNow()
 }
 
-function deleteExercise(exerciseId: string) {
+async function deleteExercise(exerciseId: string) {
   state.exercises = state.exercises.filter((exercise) => exercise.id !== exerciseId)
   state.workouts.forEach((workout) => {
     workout.items = workout.items.filter((item) => item.exerciseId !== exerciseId)
@@ -665,9 +732,10 @@ function deleteExercise(exerciseId: string) {
   if (workoutForm.selectedExerciseId === exerciseId) {
     workoutForm.selectedExerciseId = state.exercises[0]?.id ?? ''
   }
+  await persistStateNow()
 }
 
-function createWorkout() {
+async function createWorkout() {
   if (!workoutForm.name.trim() || workoutForm.draftItems.length === 0) return
 
   const workout: Workout = {
@@ -689,10 +757,12 @@ function createWorkout() {
   workoutForm.repeatWeekly = true
   workoutForm.draftItems = []
   showCreateWorkoutModal.value = false
+  await persistStateNow()
 }
 
-function toggleWorkoutDay(workout: Workout, day: string) {
+async function toggleWorkoutDay(workout: Workout, day: string) {
   toggleValue(workout.days, day)
+  await persistStateNow()
 }
 
 function startWorkout(workoutId = quickWorkoutId.value) {
@@ -747,7 +817,7 @@ function previousSet() {
   }
 }
 
-function finishWorkout() {
+async function finishWorkout() {
   const workout = activeWorkout.value
   if (!workout) return
 
@@ -769,6 +839,7 @@ function finishWorkout() {
   runner.itemIndex = 0
   runner.setIndex = 0
   runner.entries = []
+  await persistStateNow()
 }
 
 function cancelWorkout() {
@@ -787,6 +858,35 @@ function previousScoreFor(exerciseId: string) {
 
   return previous?.score ?? 0
 }
+
+onMounted(async () => {
+  if (isNeutralino()) {
+    Neutralino.events.on('windowClose', async () => {
+      await persistStateNow()
+      await Neutralino.app.exit()
+    })
+  }
+
+  try {
+    const loadedState = await loadStateFromSettings()
+    Object.assign(state, loadedState)
+
+    selectedWorkoutId.value = state.workouts[0]?.id ?? ''
+    quickWorkoutId.value = state.workouts[0]?.id ?? ''
+    workoutForm.selectedExerciseId = state.exercises[0]?.id ?? ''
+    selectedProgressExerciseId.value = state.exercises[0]?.id ?? ''
+  } catch (error) {
+    settingsError.value = error instanceof Error ? error.message : 'Unable to load settings.'
+    console.error('Unable to load Nebula settings.', error)
+  } finally {
+    settingsLoaded.value = true
+    try {
+      await saveStateToSettings(state)
+    } catch (error) {
+      settingsError.value = error instanceof Error ? error.message : 'Unable to save settings.'
+    }
+  }
+})
 </script>
 
 <template>
@@ -825,6 +925,9 @@ function previousScoreFor(exerciseId: string) {
         <div>
           <p class="kicker">{{ todayName }}</p>
           <h1>Workout tracker</h1>
+          <p v-if="settingsError" class="settings-error">{{ settingsError }}</p>
+          <p v-else-if="isSavingSettings" class="settings-note">Saving settings...</p>
+          <p v-else-if="!settingsLoaded" class="settings-note">Loading settings file...</p>
         </div>
         <div class="start-strip">
           <CustomSelect v-model="quickWorkoutId" :options="workoutOptions" placeholder="Choose workout" />
@@ -2986,6 +3089,20 @@ label,
   margin: 0;
   color: #5f5f59;
   font-size: 0.82rem;
+}
+
+.settings-note,
+.settings-error {
+  margin: 0.35rem 0 0;
+  font-size: 0.78rem;
+}
+
+.settings-note {
+  color: #5f5f59;
+}
+
+.settings-error {
+  color: #7b342b;
 }
 
 .empty.small {

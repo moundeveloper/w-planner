@@ -1,0 +1,59 @@
+{
+  "$schema": "https://raw.githubusercontent.com/neutralinojs/neutralinojs/main/schemas/neutralino.config.schema.json",
+  "applicationId": "app.nebula.workouts",
+  "applicationName": "Nebula Workouts",
+  "applicationIcon": "public/assets/icons/appIcon.png",
+  "description": "Desktop workout planning and progress tracker",
+  "version": "0.1.0",
+  "defaultMode": "window",
+  "port": 0,
+  "documentRoot": "/resources/",
+  "url": "/",
+  "enableServer": true,
+  "enableNativeAPI": true,
+  "tokenSecurity": "one-time",
+  "logging": {
+    "enabled": true,
+    "writeToLogFile": true
+  },
+  "nativeAllowList": [
+    "app.*",
+    "os.*",
+    "filesystem.*",
+    "debug.log"
+  ],
+  "modes": {
+    "window": {
+      "title": "Nebula Workouts",
+      "width": 1180,
+      "height": 760,
+      "minWidth": 920,
+      "minHeight": 620,
+      "center": true,
+      "fullScreen": false,
+      "alwaysOnTop": false,
+      "icon": "/resources/assets/icons/appIcon.png",
+      "enableInspector": false,
+      "borderless": false,
+      "maximize": true,
+      "hidden": false,
+      "resizable": true,
+      "exitProcessOnClose": true
+    },
+    "browser": {
+      "nativeBlockList": [
+        "filesystem.*",
+        "os.*"
+      ]
+    }
+  },
+  "cli": {
+    "binaryName": "NebulaWorkouts",
+    "resourcesPath": "/resources/",
+    "extensionsPath": "/extensions/",
+    "copyItems": [
+      "neutralino.config.json"
+    ],
+    "binaryVersion": "6.8.0"
+  }
+}

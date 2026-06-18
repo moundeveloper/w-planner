@@ -6,17 +6,22 @@
   "scripts": {
     "dev": "vite",
     "build": "run-p type-check \"build-only {@}\" --",
+    "desktop:build": "pnpm build && neu build --release --clean",
+    "desktop:build:embedded": "pnpm build && neu build --release --clean --embed-resources",
+    "desktop:run": "pnpm build && neu run",
     "preview": "vite preview",
     "build-only": "vite build",
     "type-check": "vue-tsc --build"
   },
   "dependencies": {
     "@lucide/vue": "^1.20.0",
+    "@neutralinojs/lib": "^6.8.0",
     "pinia": "^3.0.4",
     "vue": "^3.5.32",
     "vue-router": "^5.0.4"
   },
   "devDependencies": {
+    "@neutralinojs/neu": "^11.7.2",
     "@tsconfig/node24": "^24.0.4",
     "@types/node": "^24.12.2",
     "@vitejs/plugin-vue": "^6.0.6",

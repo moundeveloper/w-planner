@@ -19,6 +19,7 @@ import {
   X,
 } from '@lucide/vue'
 import CustomSelect, { type SelectOption } from './components/CustomSelect.vue'
+import appLogo from './assets/logo.svg'
 
 type UnitType = 'reps' | 'seconds' | 'minutes'
 type LoadType = 'bodyweight' | 'weights'
@@ -893,7 +894,7 @@ onMounted(async () => {
   <main class="app-shell">
     <aside class="sidebar">
       <div class="brand">
-        <Dumbbell :size="20" />
+        <img class="brand-logo" :src="appLogo" alt="" aria-hidden="true" />
         <strong>Nebula</strong>
       </div>
 
@@ -2379,6 +2380,13 @@ h1 {
 .brand {
   min-height: 2.75rem;
   font-size: 1rem;
+}
+
+.brand-logo {
+  display: block;
+  width: 1.55rem;
+  height: auto;
+  flex: 0 0 auto;
 }
 
 .nav {

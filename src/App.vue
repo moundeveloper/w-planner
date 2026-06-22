@@ -9,6 +9,7 @@ import {
   Dumbbell,
   Flame,
   Library,
+  Pencil,
   Plus,
   Repeat2,
   Save,
@@ -311,6 +312,7 @@ const workoutSearch = ref('')
 const exerciseSearch = ref('')
 const showCreateWorkoutModal = ref(false)
 const showCreateExerciseModal = ref(false)
+const editingExerciseId = ref('')
 const selectedProgressExerciseId = ref(state.exercises[0]?.id ?? '')
 const progressMetric = ref<'score' | 'actual' | 'weight'>('score')
 
@@ -373,6 +375,14 @@ const sectionOptions = computed<SelectOption[]>(() =>
     label: section.label,
   })),
 )
+
+const selectedWorkoutSectionGroups = computed(() =>
+  selectedWorkout.value ? workoutSectionGroups(selectedWorkout.value.items) : [],
+)
+
+const draftWorkoutSectionGroups = computed(() => workoutSectionGroups(workoutForm.draftItems))
+
+const exerciseModalTitle = computed(() => (editingExerciseId.value ? 'Edit exercise' : 'Exercise'))
 
 const unitOptions: SelectOption[] = [
   { value: 'reps', label: 'Reps', meta: 'Count each repetition' },
@@ -592,6 +602,13 @@ function exerciseName(id: string) {
   return findExercise(id)?.name ?? 'Deleted exercise'
 }
 
+function workoutSectionGroups(items: WorkoutItem[]) {
+  return sections.map((section) => ({
+    ...section,
+    items: items.filter((item) => item.section === section.id),
+  }))
+}
+
 function formatUnit(unit: UnitType) {
   if (unit === 'seconds') return 'sec'
   if (unit === 'minutes') return 'min'
@@ -647,13 +664,49 @@ function addCustomMuscle() {
   exerciseForm.customMuscle = ''
 }
 
-async function createExercise() {
+function resetExerciseForm() {
+  exerciseForm.name = ''
+  exerciseForm.muscleGroups = []
+  exerciseForm.customMuscle = ''
+  exerciseForm.loadType = 'bodyweight'
+  exerciseForm.unit = 'reps'
+  exerciseForm.defaultSets = 3
+  exerciseForm.defaultTarget = 10
+  exerciseForm.defaultWeight = 0
+}
+
+function openCreateExerciseModal() {
+  editingExerciseId.value = ''
+  resetExerciseForm()
+  showCreateExerciseModal.value = true
+}
+
+function openEditExerciseModal(exercise: Exercise) {
+  editingExerciseId.value = exercise.id
+  exerciseForm.name = exercise.name
+  exerciseForm.muscleGroups = [...exercise.muscleGroups]
+  exerciseForm.customMuscle = ''
+  exerciseForm.loadType = exercise.loadType
+  exerciseForm.unit = exercise.unit
+  exerciseForm.defaultSets = exercise.defaultSets
+  exerciseForm.defaultTarget = exercise.defaultTarget
+  exerciseForm.defaultWeight = exercise.defaultWeight
+  showCreateExerciseModal.value = true
+}
+
+function closeExerciseModal() {
+  showCreateExerciseModal.value = false
+  editingExerciseId.value = ''
+  resetExerciseForm()
+}
+
+async function saveExercise() {
   addCustomMuscle()
 
   if (!exerciseForm.name.trim() || exerciseForm.muscleGroups.length === 0) return
 
-  state.exercises.push({
-    id: makeId('ex'),
+  const exercise: Exercise = {
+    id: editingExerciseId.value || makeId('ex'),
     name: exerciseForm.name.trim(),
     muscleGroups: [...exerciseForm.muscleGroups],
     loadType: exerciseForm.loadType,
@@ -661,16 +714,18 @@ async function createExercise() {
     defaultSets: Math.max(1, Number(exerciseForm.defaultSets)),
     defaultTarget: Math.max(1, Number(exerciseForm.defaultTarget)),
     defaultWeight: exerciseForm.loadType === 'weights' ? Math.max(0, Number(exerciseForm.defaultWeight)) : 0,
-  })
+  }
 
-  exerciseForm.name = ''
-  exerciseForm.muscleGroups = []
-  exerciseForm.loadType = 'bodyweight'
-  exerciseForm.unit = 'reps'
-  exerciseForm.defaultSets = 3
-  exerciseForm.defaultTarget = 10
-  exerciseForm.defaultWeight = 0
-  showCreateExerciseModal.value = false
+  const existingIndex = state.exercises.findIndex((item) => item.id === editingExerciseId.value)
+  if (existingIndex >= 0) {
+    state.exercises[existingIndex] = exercise
+  } else {
+    state.exercises.push(exercise)
+    selectedProgressExerciseId.value = exercise.id
+    workoutForm.selectedExerciseId = exercise.id
+  }
+
+  closeExerciseModal()
   await persistStateNow()
 }
 
@@ -1081,21 +1136,35 @@ onMounted(async () => {
             </button>
           </div>
 
-          <div v-if="selectedWorkout.items.length" class="draft-list">
-            <article v-for="item in selectedWorkout.items" :key="item.id" class="draft-item">
-              <div>
-                <strong>{{ exerciseName(item.exerciseId) }}</strong>
-                <span>{{ sectionLabels[item.section] }} · {{ item.sets }} x {{ item.target }} {{ formatUnit(item.unit) }}</span>
+          <div v-if="selectedWorkout.items.length" class="workout-section-stack">
+            <section
+              v-for="group in selectedWorkoutSectionGroups"
+              :key="group.id"
+              class="workout-section"
+              :class="`section-${group.id}`"
+            >
+              <div class="section-heading">
+                <span>{{ group.label }}</span>
+                <small>{{ group.items.length }} {{ group.items.length === 1 ? 'exercise' : 'exercises' }}</small>
               </div>
-              <div class="mini-inputs">
-                <input v-model.number="item.sets" type="number" min="1" aria-label="sets" />
-                <input v-model.number="item.target" type="number" min="1" aria-label="target" />
-                <input v-model.number="item.weight" type="number" min="0" aria-label="weight" />
+              <div v-if="group.items.length" class="draft-list">
+                <article v-for="item in group.items" :key="item.id" class="draft-item">
+                  <div>
+                    <strong>{{ exerciseName(item.exerciseId) }}</strong>
+                    <span>{{ item.sets }} x {{ item.target }} {{ formatUnit(item.unit) }}</span>
+                  </div>
+                  <div class="mini-inputs">
+                    <input v-model.number="item.sets" type="number" min="1" aria-label="sets" />
+                    <input v-model.number="item.target" type="number" min="1" aria-label="target" />
+                    <input v-model.number="item.weight" type="number" min="0" aria-label="weight" />
+                  </div>
+                  <button class="icon-button" type="button" aria-label="Remove exercise from workout" @click="removeWorkoutItem(selectedWorkout, item.id)">
+                    <X :size="15" />
+                  </button>
+                </article>
               </div>
-              <button class="icon-button" type="button" aria-label="Remove exercise from workout" @click="removeWorkoutItem(selectedWorkout, item.id)">
-                <X :size="15" />
-              </button>
-            </article>
+              <p v-else class="empty small">No exercises in this section.</p>
+            </section>
           </div>
           <p v-else class="empty">This workout has no exercises yet.</p>
           </section>
@@ -1107,7 +1176,7 @@ onMounted(async () => {
         <section class="panel wide">
           <div class="panel-heading">
             <div><p class="kicker">Library</p><h2>Exercises</h2></div>
-            <button class="button compact primary" type="button" @click="showCreateExerciseModal = true">
+            <button class="button compact primary" type="button" @click="openCreateExerciseModal">
               <Plus :size="15" />
               Add exercise
             </button>
@@ -1121,6 +1190,9 @@ onMounted(async () => {
                 <h3>{{ exercise.name }}</h3>
                 <div class="card-actions">
                   <span class="badge">{{ exercise.loadType }}</span>
+                  <button class="icon-button" type="button" aria-label="Edit exercise" @click="openEditExerciseModal(exercise)">
+                    <Pencil :size="14" />
+                  </button>
                   <button class="icon-button danger" type="button" aria-label="Delete exercise" @click="deleteExercise(exercise.id)">
                     <Trash2 :size="14" />
                   </button>
@@ -1256,30 +1328,44 @@ onMounted(async () => {
           <button class="button compact" type="button" @click="addDraftWorkoutItem"><Plus :size="15" />Add</button>
         </div>
 
-        <div class="draft-list">
-          <article v-for="item in workoutForm.draftItems" :key="item.id" class="draft-item">
-            <div><strong>{{ exerciseName(item.exerciseId) }}</strong><span>{{ sectionLabels[item.section] }}</span></div>
-            <div class="mini-inputs">
-              <input v-model.number="item.sets" type="number" min="1" aria-label="sets" />
-              <input v-model.number="item.target" type="number" min="1" aria-label="target" />
-              <input v-model.number="item.weight" type="number" min="0" aria-label="weight" />
+        <div v-if="workoutForm.draftItems.length" class="workout-section-stack">
+          <section
+            v-for="group in draftWorkoutSectionGroups"
+            :key="group.id"
+            class="workout-section"
+            :class="`section-${group.id}`"
+          >
+            <div class="section-heading">
+              <span>{{ group.label }}</span>
+              <small>{{ group.items.length }} {{ group.items.length === 1 ? 'exercise' : 'exercises' }}</small>
             </div>
-            <button class="icon-button" type="button" aria-label="Remove" @click="removeDraftItem(item.id)"><X :size="15" /></button>
-          </article>
+            <div v-if="group.items.length" class="draft-list">
+              <article v-for="item in group.items" :key="item.id" class="draft-item">
+                <div><strong>{{ exerciseName(item.exerciseId) }}</strong><span>{{ item.sets }} x {{ item.target }} {{ formatUnit(item.unit) }}</span></div>
+                <div class="mini-inputs">
+                  <input v-model.number="item.sets" type="number" min="1" aria-label="sets" />
+                  <input v-model.number="item.target" type="number" min="1" aria-label="target" />
+                  <input v-model.number="item.weight" type="number" min="0" aria-label="weight" />
+                </div>
+                <button class="icon-button" type="button" aria-label="Remove" @click="removeDraftItem(item.id)"><X :size="15" /></button>
+              </article>
+            </div>
+            <p v-else class="empty small">No exercises in this section.</p>
+          </section>
         </div>
 
         <button class="button primary full" type="submit"><Save :size="16" />Save workout</button>
       </form>
     </section>
 
-    <section v-if="showCreateExerciseModal" class="modal-backdrop" @click.self="showCreateExerciseModal = false">
-      <form class="modal-card" @submit.prevent="createExercise">
+    <section v-if="showCreateExerciseModal" class="modal-backdrop" @click.self="closeExerciseModal">
+      <form class="modal-card" @submit.prevent="saveExercise">
         <div class="runner-top">
           <div>
-            <p class="kicker">Create</p>
-            <h2>Exercise</h2>
+            <p class="kicker">{{ editingExerciseId ? 'Edit' : 'Create' }}</p>
+            <h2>{{ exerciseModalTitle }}</h2>
           </div>
-          <button class="icon-button" type="button" aria-label="Close create exercise" @click="showCreateExerciseModal = false">
+          <button class="icon-button" type="button" aria-label="Close exercise form" @click="closeExerciseModal">
             <X :size="16" />
           </button>
         </div>
@@ -3478,5 +3564,58 @@ input:disabled {
   border-color: #9b5147;
   background: #f2dedb;
   color: #5e211b;
+}
+
+.workout-section-stack {
+  display: grid;
+  gap: 0.7rem;
+}
+
+.workout-section {
+  display: grid;
+  gap: 0.55rem;
+  border: 1px solid #d7d4ca;
+  border-left-width: 0.35rem;
+  border-radius: 7px;
+  background: #fffefa;
+  padding: 0.65rem;
+}
+
+.workout-section.section-warmup {
+  border-left-color: #547c60;
+}
+
+.workout-section.section-main {
+  border-left-color: #363632;
+}
+
+.workout-section.section-stretch {
+  border-left-color: #9b695a;
+}
+
+.section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 1.8rem;
+}
+
+.section-heading span {
+  color: #20201d;
+  font-size: 0.78rem;
+  font-weight: 850;
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+
+.section-heading small {
+  color: #5f5f59;
+  font-size: 0.74rem;
+  font-weight: 720;
+}
+
+.workout-section .draft-item {
+  background: #f7f5ef;
 }
 </style>
